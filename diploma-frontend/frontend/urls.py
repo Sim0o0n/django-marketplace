@@ -1,7 +1,28 @@
-from django.urls import path
+from django.urls import path, include
 from django.views.generic import TemplateView
+from rest_framework.routers import DefaultRouter
+from shop.views import (
+    CategoryViewSet,
+    ProductViewSet,
+    CartItemViewSet,
+    OrderViewSet,
+    RegisterView,
+    LogoutView
+)
+
+router = DefaultRouter()
+router.register(r'categories', CategoryViewSet, basename='category')
+router.register(r'products', ProductViewSet, basename='product')
+router.register(r'cart', CartItemViewSet, basename='cart')
+router.register(r'orders', OrderViewSet, basename='order')
 
 urlpatterns = [
+    # --- API ---
+    path('api/', include(router.urls)),
+    path('api/register/', RegisterView.as_view(), name='register'),
+    path('api/logout/', LogoutView.as_view(), name='logout'),
+
+    # --- Фронтенд страницы ---
     path('', TemplateView.as_view(template_name="frontend/index.html")),
     path('about/', TemplateView.as_view(template_name="frontend/about.html")),
     path('cart/', TemplateView.as_view(template_name="frontend/cart.html")),
