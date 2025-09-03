@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import Category, Product, Review, CartItem, Order, User, Sale
 
-
+# ---------- Пользователи ----------
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=True)
 
@@ -25,12 +25,14 @@ class UserSerializer(serializers.ModelSerializer):
         return user
 
 
+# ---------- Категории ----------
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = ['id', 'name', 'parent', 'is_active']
 
 
+# ---------- Товары ----------
 class ProductSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True)
     category_id = serializers.PrimaryKeyRelatedField(
@@ -43,6 +45,7 @@ class ProductSerializer(serializers.ModelSerializer):
                   'limited_edition', 'sort_index', 'image']
 
 
+# ---------- Отзывы ----------
 class ReviewSerializer(serializers.ModelSerializer):
     user = serializers.StringRelatedField(read_only=True)
 
@@ -51,6 +54,7 @@ class ReviewSerializer(serializers.ModelSerializer):
         fields = ['id', 'product', 'user', 'rating', 'text', 'created_at']
 
 
+# ---------- Корзина ----------
 class CartItemSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
     product_id = serializers.PrimaryKeyRelatedField(
@@ -65,6 +69,7 @@ class CartItemSerializer(serializers.ModelSerializer):
         }
 
 
+# ---------- Заказы ----------
 class OrderSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True, source='cartitem_set')
 
@@ -76,9 +81,10 @@ class OrderSerializer(serializers.ModelSerializer):
             'user': {'read_only': True}
         }
 
-# serializers.py
+
+# ---------- Распродажи ----------
 class SaleSerializer(serializers.ModelSerializer):
-    product = ProductSerializer(read_only=True)
+    product = ProductSerializer(read_only=True, allow_null=True)
 
     class Meta:
         model = Sale

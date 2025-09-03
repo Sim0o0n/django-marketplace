@@ -1,4 +1,6 @@
-from rest_framework import viewsets, generics, filters, serializers
+from rest_framework import viewsets, generics, filters, serializers, status
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
 from django_filters.rest_framework import DjangoFilterBackend
 from django.db.models import Count, Sum, Q
@@ -6,9 +8,6 @@ import uuid
 
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
 
 from .models import Category, Product, Review, CartItem, Order, User, Sale
 from .serializers import (
@@ -17,9 +16,10 @@ from .serializers import (
 )
 from .permissions import IsAdmin, IsCustomer, ReadOnly
 
-
+# ---------- Пустой сериализатор ----------
 class EmptySerializer(serializers.Serializer):
     pass
+
 
 # ---------- Категории ----------
 class CategoryViewSet(viewsets.ModelViewSet):
@@ -36,16 +36,13 @@ class CategoryViewSet(viewsets.ModelViewSet):
 class ProductViewSet(viewsets.ModelViewSet):
     serializer_class = ProductSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
-
     filterset_fields = {
         'category': ['exact'],
         'price': ['gte', 'lte'],
         'limited_edition': ['exact'],
     }
-
     ordering_fields = ['price', 'created_at', 'review_count', 'purchases_count']
     ordering = ['-created_at']
-
     search_fields = ['name', 'description']
 
     def get_permissions(self):
@@ -58,7 +55,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             review_count=Count('reviews', distinct=True),
             purchases_count=Sum('cartitem__quantity')
         )
-        # фильтры по динамическим атрибутам
+        # динамические фильтры
         for key, value in self.request.query_params.items():
             if key not in ['category', 'price_min', 'price_max', 'name', 'ordering', 'search']:
                 qs = qs.filter(Q(**{f'attributes__{key}__icontains': value}))
@@ -85,7 +82,6 @@ class CartItemViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         cart_token = self.request.query_params.get('cart_token')
-
         if user.is_authenticated:
             return CartItem.objects.filter(user=user)
         elif cart_token:
@@ -160,11 +156,13 @@ class LogoutView(APIView):
             return Response({"detail": "Invalid token"}, status=status.HTTP_400_BAD_REQUEST)
 
 
-
-class SaleViewSet(viewsets.ModelViewSet):
+# ---------- Распродажи ----------
+class SaleViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Только чтение для фронта, пагинация + фильтры
+    """
     serializer_class = SaleSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
-
     filterset_fields = {
         'product': ['exact'],
         'discount_percent': ['gte', 'lte'],
@@ -172,17 +170,9 @@ class SaleViewSet(viewsets.ModelViewSet):
         'start_date': ['gte', 'lte'],
         'end_date': ['gte', 'lte'],
     }
-
     ordering_fields = ['start_date', 'end_date', 'discount_percent']
     ordering = ['-start_date']
-
     search_fields = ['title', 'description']
 
     def get_queryset(self):
-        qs = Sale.objects.filter(is_deleted=False)
-        return qs
-
-    def get_permissions(self):
-        if self.request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
-            return [IsAdmin()]
-        return [ReadOnly()]
+        return Sale.objects.filter(is_deleted=False, is_active=True)
