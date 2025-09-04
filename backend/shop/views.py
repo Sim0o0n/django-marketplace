@@ -1,4 +1,5 @@
 from rest_framework import viewsets, generics, filters, serializers, status
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
@@ -9,10 +10,10 @@ import uuid
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.views import APIView
 
-from .models import Category, Product, Review, CartItem, Order, User, Sale
+from .models import Category, Product, Review, CartItem, Order, User, Sale, Banner
 from .serializers import (
     CategorySerializer, ProductSerializer, ReviewSerializer,
-    CartItemSerializer, OrderSerializer, UserSerializer, SaleSerializer
+    CartItemSerializer, OrderSerializer, UserSerializer, SaleSerializer, BannerSerializer
 )
 from .permissions import IsAdmin, IsCustomer, ReadOnly
 
@@ -55,11 +56,27 @@ class ProductViewSet(viewsets.ModelViewSet):
             review_count=Count('reviews', distinct=True),
             purchases_count=Sum('cartitem__quantity')
         )
-        # динамические фильтры
+        # динамические фильтры по атрибутам
         for key, value in self.request.query_params.items():
             if key not in ['category', 'price_min', 'price_max', 'name', 'ordering', 'search']:
                 qs = qs.filter(Q(**{f'attributes__{key}__icontains': value}))
         return qs
+
+    # ---------- Дополнительные эндпоинты ----------
+    @action(detail=False, methods=['get'])
+    def popular(self, request):
+        qs = Product.objects.annotate(
+            purchases_count=Sum('cartitem__quantity')
+        ).filter(purchases_count__gt=0).order_by('-purchases_count')
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def limited(self, request):
+        qs = Product.objects.filter(limited_edition=True).order_by('-created_at')
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
+
 
 
 # ---------- Отзывы ----------
@@ -176,3 +193,26 @@ class SaleViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         return Sale.objects.filter(is_deleted=False, is_active=True)
+
+# ---------- Баннеры ----------
+class BannerViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = BannerSerializer
+
+    def get_queryset(self):
+        return Banner.objects.filter(is_active=True, is_deleted=False)
+
+
+class PopularProductViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = ProductSerializer
+
+    def get_queryset(self):
+        return Product.objects.annotate(
+            purchases_count=Sum('cartitem__quantity')
+        ).filter(purchases_count__gt=0).order_by('-purchases_count')
+
+
+class LimitedProductViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = ProductSerializer
+
+    def get_queryset(self):
+        return Product.objects.filter(limited_edition=True).order_by('-created_at')

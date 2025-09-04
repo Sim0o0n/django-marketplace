@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from .models import Category, Product, Review, CartItem, Order, User, Sale
+from .models import Category, Product, Review, CartItem, Order, User, Sale, Banner
+
 
 # ---------- Пользователи ----------
 class UserSerializer(serializers.ModelSerializer):
@@ -89,3 +90,8 @@ class SaleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Sale
         fields = ['id', 'title', 'description', 'discount_percent', 'start_date', 'end_date', 'is_active', 'product']
+
+class BannerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Banner
+        fields = ['id', 'title', 'image', 'link', 'is_active']
