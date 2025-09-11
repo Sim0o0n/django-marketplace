@@ -2,7 +2,7 @@ from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
 import uuid
-
+from django.utils.text import slugify
 
 # ---------- Базовый класс для soft delete ----------
 class ActiveManager(models.Manager):
@@ -14,8 +14,8 @@ class SoftDeleteModel(models.Model):
     is_deleted = models.BooleanField(default=False)
     deleted_at = models.DateTimeField(null=True, blank=True)
 
-    objects = ActiveManager()   # только активные
-    all_objects = models.Manager()  # все (включая удалённые)
+    objects = ActiveManager()
+    all_objects = models.Manager()
 
     class Meta:
         abstract = True
@@ -66,6 +66,7 @@ class Product(SoftDeleteModel):
     limited_edition = models.BooleanField(default=False)
     sort_index = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return self.name
@@ -116,7 +117,8 @@ class Order(SoftDeleteModel):
     def __str__(self):
         return f"Заказ #{self.id} от {self.user.username}"
 
-    # ---------- Акции ----------
+
+# ---------- Акции ----------
 class Sale(SoftDeleteModel):
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -129,7 +131,9 @@ class Sale(SoftDeleteModel):
     def __str__(self):
         return self.title
 
-class Banner(models.Model):
+
+# ---------- Баннеры ----------
+class Banner(SoftDeleteModel):
     title = models.CharField(max_length=255)
     image = models.ImageField(upload_to='banners/')
     link = models.URLField(blank=True, null=True)
@@ -137,3 +141,16 @@ class Banner(models.Model):
 
     def __str__(self):
         return self.title
+
+# ---------- Тэги ----------
+class Tag(SoftDeleteModel):
+    name = models.CharField(max_length=255)
+    slug = models.SlugField(unique=True, blank=True, null=True)
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)

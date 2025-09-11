@@ -5,17 +5,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
 from django_filters.rest_framework import DjangoFilterBackend
 from django.db.models import Count, Sum, Q
+from django.db.models.functions import Coalesce
 import uuid
 
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.views import APIView
 
-from .models import Category, Product, Review, CartItem, Order, User, Sale, Banner
+from .models import Category, Product, Review, CartItem, Order, User, Sale, Banner, Tag
 from .serializers import (
     CategorySerializer, ProductSerializer, ReviewSerializer,
-    CartItemSerializer, OrderSerializer, UserSerializer, SaleSerializer, BannerSerializer
-)
+    CartItemSerializer, OrderSerializer, UserSerializer,
+    SaleSerializer, BannerSerializer, TagSerializer)
 from .permissions import IsAdmin, IsCustomer, ReadOnly
+
 
 # ---------- Пустой сериализатор ----------
 class EmptySerializer(serializers.Serializer):
@@ -36,12 +38,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
 # ---------- Товары ----------
 class ProductViewSet(viewsets.ModelViewSet):
     serializer_class = ProductSerializer
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
-    filterset_fields = {
-        'category': ['exact'],
-        'price': ['gte', 'lte'],
-        'limited_edition': ['exact'],
-    }
+    filter_backends = [filters.OrderingFilter, filters.SearchFilter]
     ordering_fields = ['price', 'created_at', 'review_count', 'purchases_count']
     ordering = ['-created_at']
     search_fields = ['name', 'description']
@@ -54,19 +51,35 @@ class ProductViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Product.objects.all().annotate(
             review_count=Count('reviews', distinct=True),
-            purchases_count=Sum('cartitem__quantity')
+            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
         )
-        # динамические фильтры по атрибутам
-        for key, value in self.request.query_params.items():
-            if key not in ['category', 'price_min', 'price_max', 'name', 'ordering', 'search']:
-                qs = qs.filter(Q(**{f'attributes__{key}__icontains': value}))
+
+        min_price = self.request.query_params.get('filter[minPrice]')
+        max_price = self.request.query_params.get('filter[maxPrice]')
+        name = self.request.query_params.get('filter[name]')
+        category = self.request.query_params.get('filter[category]')
+        limited = self.request.query_params.get('filter[limited_edition]')
+        available = self.request.query_params.get('filter[available]')
+
+        if min_price:
+            qs = qs.filter(price__gte=min_price)
+        if max_price:
+            qs = qs.filter(price__lte=max_price)
+        if name:
+            qs = qs.filter(name__icontains=name)
+        if category:
+            qs = qs.filter(category_id=category)
+        if limited:
+            qs = qs.filter(limited_edition=limited.lower() in ['true', '1'])
+        if available:
+            qs = qs.filter(is_active=available.lower() in ['true', '1'])
+
         return qs
 
-    # ---------- Дополнительные эндпоинты ----------
     @action(detail=False, methods=['get'])
     def popular(self, request):
         qs = Product.objects.annotate(
-            purchases_count=Sum('cartitem__quantity')
+            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
         ).filter(purchases_count__gt=0).order_by('-purchases_count')
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
@@ -95,6 +108,7 @@ class ReviewViewSet(viewsets.ModelViewSet):
 # ---------- Корзина ----------
 class CartItemViewSet(viewsets.ModelViewSet):
     serializer_class = CartItemSerializer
+    lookup_field = 'id'
 
     def get_queryset(self):
         user = self.request.user
@@ -105,7 +119,14 @@ class CartItemViewSet(viewsets.ModelViewSet):
             return CartItem.objects.filter(cart_token=cart_token)
         return CartItem.objects.none()
 
+    def list(self, request, *args, **kwargs):
+        """Возвращаем массив вместо объекта"""
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
+
     def perform_create(self, serializer):
+        """Добавляем в корзину"""
         user = self.request.user
         cart_token = self.request.data.get('cart_token')
         if user.is_authenticated:
@@ -113,7 +134,27 @@ class CartItemViewSet(viewsets.ModelViewSet):
         elif cart_token:
             serializer.save(cart_token=cart_token)
         else:
-            serializer.save(cart_token=uuid.uuid4())
+            serializer.save(cart_token=str(uuid.uuid4()))
+
+    def destroy(self, request, *args, **kwargs):
+        """Удаляем или уменьшаем количество"""
+        data = request.data
+        item_id = data.get('id')
+        count = data.get('count', 1)
+        try:
+            item = CartItem.objects.get(id=item_id)
+            if item.quantity > count:
+                item.quantity -= count
+                item.save()
+            else:
+                item.delete()
+        except CartItem.DoesNotExist:
+            pass
+
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
+
 
 
 # ---------- Заказы ----------
@@ -175,9 +216,6 @@ class LogoutView(APIView):
 
 # ---------- Распродажи ----------
 class SaleViewSet(viewsets.ReadOnlyModelViewSet):
-    """
-    Только чтение для фронта, пагинация + фильтры
-    """
     serializer_class = SaleSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
     filterset_fields = {
@@ -192,22 +230,24 @@ class SaleViewSet(viewsets.ReadOnlyModelViewSet):
     search_fields = ['title', 'description']
 
     def get_queryset(self):
-        return Sale.objects.filter(is_deleted=False, is_active=True)
+        return Sale.objects.filter(is_active=True)
+
 
 # ---------- Баннеры ----------
 class BannerViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = BannerSerializer
 
     def get_queryset(self):
-        return Banner.objects.filter(is_active=True, is_deleted=False)
+        return Banner.objects.filter(is_active=True)
 
 
+# ---------- Прочие вспомогательные viewsets ----------
 class PopularProductViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProductSerializer
 
     def get_queryset(self):
         return Product.objects.annotate(
-            purchases_count=Sum('cartitem__quantity')
+            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
         ).filter(purchases_count__gt=0).order_by('-purchases_count')
 
 
@@ -216,3 +256,54 @@ class LimitedProductViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         return Product.objects.filter(limited_edition=True).order_by('-created_at')
+
+# ---------- Тэги ----------
+
+class TagViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = TagSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return Tag.objects.filter(is_deleted=False)
+
+
+# ---------- Каталог ----------
+class CatalogViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = ProductSerializer
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
+    filterset_fields = {
+        'category': ['exact'],
+        'price': ['gte', 'lte'],
+        'limited_edition': ['exact'],
+        'is_active': ['exact'],
+    }
+    ordering_fields = ['price', 'created_at', 'review_count', 'purchases_count']
+    ordering = ['-created_at']
+    search_fields = ['name', 'description']
+
+    def get_queryset(self):
+        qs = Product.objects.filter(is_deleted=False, is_active=True).annotate(
+            review_count=Count('reviews', distinct=True),
+            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
+        )
+
+        params = self.request.query_params
+
+        name = params.get('filter[name]')
+        min_price = params.get('filter[minPrice]')
+        max_price = params.get('filter[maxPrice]')
+        available = params.get('filter[available]')
+        limited = params.get('filter[limited]')
+
+        if name:
+            qs = qs.filter(name__icontains=name)
+        if min_price:
+            qs = qs.filter(price__gte=min_price)
+        if max_price:
+            qs = qs.filter(price__lte=max_price)
+        if available == 'true':
+            qs = qs.filter(is_active=True)
+        if limited == 'true':
+            qs = qs.filter(limited_edition=True)
+
+        return qs

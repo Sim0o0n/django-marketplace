@@ -1,27 +1,24 @@
 var mix = {
-  data() {
-    return {
-      salesCards: [],
-      currentPage: 1,
-      lastPage: 1,
-    };
-  },
-
-  methods: {
-    async getSales(page = 1) {
-      try {
-        const data = await this.getData("/api/sales/", { page });
-        this.salesCards = Array.isArray(data.results) ? data.results : [];
-        this.currentPage = page;
-        this.lastPage = data.count && data.results ? Math.ceil(data.count / data.results.length) : 1;
-      } catch (err) {
-        console.warn("Ошибка при получении распродаж", err);
-        this.salesCards = [];
-      }
+    methods: {
+        getSales(page = 1) {
+            this.getData("/api/sales", {
+                currentPage: page,
+            }).then(data => {
+                this.salesCards = data.items
+                this.currentPage = data.currentPage
+                this.lastPage = data.lastPage
+            })
+        },
     },
-  },
-
-  mounted() {
-    this.getSales();
-  },
-};
+    mounted() {
+        this.getSales();
+    },
+    data() {
+        return {
+            salesCards: [],
+            currentPage: 1,
+            lastPage: 1,
+            // TODO добавить пагинацию
+        }
+    },
+}
