@@ -1,113 +1,134 @@
 from rest_framework import serializers
-from .models import (Category, Product, Review,
-                     CartItem, Order, User, Sale, Banner,Tag)
+from .models import User, Category, Product, Review, CartItem, Order, Sale, Banner, Tag
 
-# ---------- Пользователи ----------
+# -------------------- User --------------------
 class UserSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, required=True)
+    password = serializers.CharField(write_only=True)
+    avatar = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'password', 'role', 'phone', 'avatar']
+        fields = ['id', 'username', 'email', 'role', 'phone', 'avatar', 'password']
         extra_kwargs = {'role': {'read_only': True}}
 
     def create(self, validated_data):
-        validated_data['role'] = 'customer'
         user = User(
             username=validated_data['username'],
             email=validated_data['email'],
             phone=validated_data.get('phone'),
-            avatar=validated_data.get('avatar')
         )
         user.set_password(validated_data['password'])
         user.save()
         return user
 
-# ---------- Категории ----------
+    def get_avatar(self, obj):
+        if obj.avatar:
+            return {'src': obj.avatar.url, 'alt': obj.username}
+        return {'src': '/static/frontend/assets/img/default-avatar.png', 'alt': 'no avatar'}
+
+
+# -------------------- Category --------------------
 class CategorySerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source='name')
+    image = serializers.SerializerMethodField()
+    subcategories = serializers.SerializerMethodField()
+
     class Meta:
         model = Category
-        fields = ['id', 'name', 'parent', 'is_active']
+        fields = ['id', 'title', 'parent', 'is_active', 'image', 'subcategories']
 
-# ---------- Товары ----------
+    def get_image(self, obj):
+        if obj.icon:
+            return {'src': obj.icon.url, 'alt': obj.name}
+        return {'src': '/static/frontend/assets/img/default-category.png', 'alt': 'no image'}
+
+    def get_subcategories(self, obj):
+        children = obj.children.all()
+        return CategorySerializer(children, many=True).data if children else []
+
+
+# -------------------- Product --------------------
 class ProductSerializer(serializers.ModelSerializer):
-    category = CategorySerializer(read_only=True)
-    category_id = serializers.PrimaryKeyRelatedField(
-        queryset=Category.objects.all(), source='category', write_only=True
-    )
+    title = serializers.CharField(source='name')
+    count = serializers.SerializerMethodField()
+    freeDelivery = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
-        fields = ['id', 'name', 'description', 'price', 'category', 'category_id',
-                  'limited_edition', 'sort_index', 'images']
+        fields = ['id', 'title', 'description', 'price', 'count', 'freeDelivery', 'images']
+
+    def get_count(self, obj):
+        return 1
+
+    def get_freeDelivery(self, obj):
+        return True
 
     def get_images(self, obj):
-        if getattr(obj, 'image', None):
+        if obj.image:
             return [{'src': obj.image.url, 'alt': obj.name}]
         return [{'src': '/static/frontend/assets/img/default-product.png', 'alt': 'no image'}]
 
-# ---------- Отзывы ----------
+
+
+# -------------------- Review --------------------
 class ReviewSerializer(serializers.ModelSerializer):
-    user = serializers.StringRelatedField(read_only=True)
+    author = serializers.CharField(source='user.username')
+    email = serializers.EmailField(source='user.email')
+    rate = serializers.IntegerField(source='rating')
+    product_id = serializers.IntegerField(source='product.id')
 
     class Meta:
         model = Review
-        fields = ['id', 'product', 'user', 'rating', 'text', 'created_at']
+        fields = ['id', 'product_id', 'author', 'email', 'text', 'rate', 'created_at']
+        extra_kwargs = {'created_at': {'read_only': True}}
 
-# ---------- Корзина ----------
+
+# -------------------- CartItem --------------------
 class CartItemSerializer(serializers.ModelSerializer):
-    product = ProductSerializer(read_only=True)
-    product_id = serializers.PrimaryKeyRelatedField(
-        queryset=Product.objects.all(), source='product', write_only=True
-    )
+    product = ProductSerializer()
 
     class Meta:
         model = CartItem
-        fields = ['id', 'user', 'product', 'product_id', 'quantity', 'added_at']
-        extra_kwargs = {'user': {'read_only': True}}
+        fields = ['id', 'product', 'quantity']
 
-# ---------- Заказы ----------
+
+# -------------------- Order --------------------
 class OrderSerializer(serializers.ModelSerializer):
-    items = CartItemSerializer(many=True, read_only=True, source='cartitem_set')
+    products = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ['id', 'user', 'items', 'total_price', 'delivery_method',
-                  'payment_method', 'is_paid', 'created_at']
-        extra_kwargs = {'user': {'read_only': True}}
+        fields = ['id', 'products', 'total_price', 'delivery_method', 'payment_method', 'is_paid', 'created_at']
 
-# ---------- Распродажи ----------
+    def get_products(self, obj):
+        return ProductSerializer([item.product for item in obj.items.all()], many=True).data
+
+
+# -------------------- Sale --------------------
 class SaleSerializer(serializers.ModelSerializer):
-    product = serializers.SerializerMethodField()
+    product = ProductSerializer()
 
     class Meta:
         model = Sale
-        fields = ['id', 'title', 'description', 'discount_percent',
-                  'start_date', 'end_date', 'is_active', 'product']
+        fields = ['id', 'title', 'description', 'discount_percent', 'start_date', 'end_date', 'is_active', 'product']
 
-    def get_product(self, obj):
-        if obj.product:
-            return ProductSerializer(obj.product).data
-        # Дефолтный продукт если пусто
-        return {
-            'id': None,
-            'name': 'No product',
-            'description': '',
-            'price': '0.00',
-            'limited_edition': False,
-            'sort_index': 0,
-            'images': [{'src': '/static/frontend/assets/img/default-product.png', 'alt': 'no image'}],
-            'category': {'id': None, 'name': 'No category', 'parent': None, 'is_active': False}
-        }
 
-# ---------- Баннеры ----------
+# -------------------- Banner --------------------
 class BannerSerializer(serializers.ModelSerializer):
+    image = serializers.SerializerMethodField()
+
     class Meta:
         model = Banner
         fields = ['id', 'title', 'image', 'link', 'is_active']
 
-# ---------- Тэги ----------
+    def get_image(self, obj):
+        if obj.image:
+            return {'src': obj.image.url, 'alt': obj.title}
+        return {'src': '/static/frontend/assets/img/default-banner.png', 'alt': 'no image'}
+
+
+# -------------------- Tag --------------------
 class TagSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tag

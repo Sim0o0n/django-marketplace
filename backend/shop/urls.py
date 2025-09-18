@@ -1,40 +1,30 @@
-from django.urls import path, include
-from rest_framework.routers import DefaultRouter
+from django.urls import path
 from .views import (
-    CategoryViewSet, ProductViewSet, ReviewViewSet,
-    CartItemViewSet, OrderViewSet, RegisterView, LogoutView,
-    SaleViewSet, BannerViewSet, TagViewSet,CatalogViewSet
+    banners, categories, catalog, products_popular, products_limited,
+    sales, basket, orders, sign_in, sign_up, sign_out, product,
+    product_reviews, tags, profile, profile_password, avatar,
+    order, payment
 )
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView, TokenVerifyView
-
-router = DefaultRouter()
-router.register(r'categories', CategoryViewSet, basename='category')
-router.register(r'products', ProductViewSet, basename='product')
-router.register(r'reviews', ReviewViewSet, basename='review')
-router.register(r'basket', CartItemViewSet, basename='basket')
-router.register(r'orders', OrderViewSet, basename='order')
-router.register(r'sales', SaleViewSet, basename='sale')
-router.register(r'banners', BannerViewSet, basename='banner')
-router.register(r'tags', TagViewSet, basename='tag')
-router.register(r'catalog', ProductViewSet, basename='catalog')
 
 urlpatterns = [
-    # Стандартные DRF маршруты
-    path('', include(router.urls)),
-
-    path('basket', CartItemViewSet.as_view({'get': 'list'}), name='basket-no-slash'),
-    path('categories', CategoryViewSet.as_view({'get': 'list'}), name='categories-no-slash'),
-    path('products/limited', ProductViewSet.as_view({'get': 'limited'}), name='products-limited-no-slash'),
-    path('products/popular', ProductViewSet.as_view({'get': 'popular'}), name='products-popular-no-slash'),
-    path('sale', SaleViewSet.as_view({'get': 'list'}), name='sale-no-slash'),
-    path('tags', TagViewSet.as_view({'get': 'list'}), name='tags-no-slash'),
-
-    # JWT
-    path('token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
-    path('token/verify/', TokenVerifyView.as_view(), name='token_verify'),
-
-    # Авторизация
-    path('sign-out/', LogoutView.as_view(), name='sign-out'),
-    path('register/', RegisterView.as_view(), name='register'),
+    path('banners/', banners),
+    path('categories/', categories),
+    path('catalog/', catalog),
+    path('products/popular/', products_popular),
+    path('products/limited/', products_limited),
+    path('sales/', sales),
+    path('basket/', basket),
+    path('basket', basket),
+    path('orders/', orders),
+    path('sign-in/', sign_in),
+    path('sign-up/', sign_up),
+    path('sign-out/', sign_out),
+    path('product/<int:id>/', product),
+    path('product/<int:id>/reviews/', product_reviews),
+    path('tags/', tags),
+    path('profile/', profile),
+    path('profile/password/', profile_password),
+    path('profile/avatar/', avatar),
+    path('order/<int:id>/', order),
+    path('payment/<int:id>/', payment),
 ]

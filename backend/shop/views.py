@@ -1,309 +1,175 @@
-from rest_framework import viewsets, generics, filters, serializers, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.exceptions import PermissionDenied
-from django_filters.rest_framework import DjangoFilterBackend
-from django.db.models import Count, Sum, Q
-from django.db.models.functions import Coalesce
-import uuid
+from django.shortcuts import get_object_or_404
+from django.http import JsonResponse, HttpResponse
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import get_user_model
+from rest_framework import serializers
+from .models import Product, Category, Review, Sale, Banner, Tag, CartItem, Order
+from .serializers import (ProductSerializer, CategorySerializer, UserSerializer, SaleSerializer,
+                          BannerSerializer, TagSerializer, CartItemSerializer, OrderSerializer, ReviewSerializer)
+import json
+from random import randrange
 
-from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework.views import APIView
+User = get_user_model()
 
-from .models import Category, Product, Review, CartItem, Order, User, Sale, Banner, Tag
-from .serializers import (
-    CategorySerializer, ProductSerializer, ReviewSerializer,
-    CartItemSerializer, OrderSerializer, UserSerializer,
-    SaleSerializer, BannerSerializer, TagSerializer)
-from .permissions import IsAdmin, IsCustomer, ReadOnly
+# -------------------- ENDPOINTS --------------------
 
+def banners(request):
+    banners = Banner.objects.filter(is_active=True)
+    serializer = BannerSerializer(banners, many=True)
+    return JsonResponse(serializer.data, safe=False)
 
-# ---------- Пустой сериализатор ----------
-class EmptySerializer(serializers.Serializer):
-    pass
+def categories(request):
+    categories = Category.objects.filter(is_active=True)
+    serializer = CategorySerializer(categories, many=True)
+    return JsonResponse(serializer.data, safe=False)
 
+def catalog(request):
+    products = Product.objects.filter(is_active=True)
+    serializer = ProductSerializer(products, many=True)
+    data = {
+        "items": serializer.data,
+        "currentPage": 1,
+        "lastPage": 1
+    }
+    return JsonResponse(data)
 
-# ---------- Категории ----------
-class CategoryViewSet(viewsets.ModelViewSet):
-    queryset = Category.objects.all()
-    serializer_class = CategorySerializer
+def products_popular(request):
+    products = Product.objects.filter(is_active=True)[:10]
+    serializer = ProductSerializer(products, many=True)
+    return JsonResponse(serializer.data, safe=False)
 
-    def get_permissions(self):
-        if self.request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
-            return [IsAdmin()]
-        return [ReadOnly()]
+def products_limited(request):
+    products = Product.objects.filter(is_active=True, limited_edition=True)
+    serializer = ProductSerializer(products, many=True)
+    return JsonResponse(serializer.data, safe=False)
 
+def sales(request):
+    sales_qs = Sale.objects.filter(is_active=True)
+    serializer = SaleSerializer(sales_qs, many=True)
+    data = {
+        'items': serializer.data,
+        'currentPage': 1,
+        'lastPage': 1
+    }
+    return JsonResponse(data)
 
-# ---------- Товары ----------
-class ProductViewSet(viewsets.ModelViewSet):
-    serializer_class = ProductSerializer
-    filter_backends = [filters.OrderingFilter, filters.SearchFilter]
-    ordering_fields = ['price', 'created_at', 'review_count', 'purchases_count']
-    ordering = ['-created_at']
-    search_fields = ['name', 'description']
+def basket(request):
+    if 'basket' not in request.session:
+        request.session['basket'] = []
 
-    def get_permissions(self):
-        if self.request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
-            return [IsAdmin()]
-        return [ReadOnly()]
+    if request.method == "GET":
+        return JsonResponse(request.session['basket'], safe=False)
 
-    def get_queryset(self):
-        qs = Product.objects.all().annotate(
-            review_count=Count('reviews', distinct=True),
-            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
-        )
+    elif request.method == "POST":
+        body = json.loads(request.body)
+        prod_id = body['id']
+        qty = body.get('quantity', 1)
 
-        min_price = self.request.query_params.get('filter[minPrice]')
-        max_price = self.request.query_params.get('filter[maxPrice]')
-        name = self.request.query_params.get('filter[name]')
-        category = self.request.query_params.get('filter[category]')
-        limited = self.request.query_params.get('filter[limited_edition]')
-        available = self.request.query_params.get('filter[available]')
-
-        if min_price:
-            qs = qs.filter(price__gte=min_price)
-        if max_price:
-            qs = qs.filter(price__lte=max_price)
-        if name:
-            qs = qs.filter(name__icontains=name)
-        if category:
-            qs = qs.filter(category_id=category)
-        if limited:
-            qs = qs.filter(limited_edition=limited.lower() in ['true', '1'])
-        if available:
-            qs = qs.filter(is_active=available.lower() in ['true', '1'])
-
-        return qs
-
-    @action(detail=False, methods=['get'])
-    def popular(self, request):
-        qs = Product.objects.annotate(
-            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
-        ).filter(purchases_count__gt=0).order_by('-purchases_count')
-        serializer = self.get_serializer(qs, many=True)
-        return Response(serializer.data)
-
-    @action(detail=False, methods=['get'])
-    def limited(self, request):
-        qs = Product.objects.filter(limited_edition=True).order_by('-created_at')
-        serializer = self.get_serializer(qs, many=True)
-        return Response(serializer.data)
-
-
-
-# ---------- Отзывы ----------
-class ReviewViewSet(viewsets.ModelViewSet):
-    queryset = Review.objects.all()
-    serializer_class = ReviewSerializer
-
-    def get_permissions(self):
-        if self.request.method == "POST":
-            if not self.request.user.is_authenticated or self.request.user.role != "customer":
-                raise PermissionDenied("Только авторизованные покупатели могут оставлять отзывы")
-            return [IsCustomer()]
-        return [ReadOnly()]
-
-
-# ---------- Корзина ----------
-class CartItemViewSet(viewsets.ModelViewSet):
-    serializer_class = CartItemSerializer
-    lookup_field = 'id'
-
-    def get_queryset(self):
-        user = self.request.user
-        cart_token = self.request.query_params.get('cart_token')
-        if user.is_authenticated:
-            return CartItem.objects.filter(user=user)
-        elif cart_token:
-            return CartItem.objects.filter(cart_token=cart_token)
-        return CartItem.objects.none()
-
-    def list(self, request, *args, **kwargs):
-        """Возвращаем массив вместо объекта"""
-        queryset = self.get_queryset()
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
-
-    def perform_create(self, serializer):
-        """Добавляем в корзину"""
-        user = self.request.user
-        cart_token = self.request.data.get('cart_token')
-        if user.is_authenticated:
-            serializer.save(user=user)
-        elif cart_token:
-            serializer.save(cart_token=cart_token)
+        for item in request.session['basket']:
+            if item['id'] == prod_id:
+                item['count'] += qty
+                break
         else:
-            serializer.save(cart_token=str(uuid.uuid4()))
+            product = Product.objects.filter(id=prod_id).first()
+            if product:
+                serializer = ProductSerializer(product)
+                new_item = serializer.data
+                new_item['count'] = qty
+                request.session['basket'].append(new_item)
 
-    def destroy(self, request, *args, **kwargs):
-        """Удаляем или уменьшаем количество"""
-        data = request.data
-        item_id = data.get('id')
-        count = data.get('count', 1)
-        try:
-            item = CartItem.objects.get(id=item_id)
-            if item.quantity > count:
-                item.quantity -= count
-                item.save()
-            else:
-                item.delete()
-        except CartItem.DoesNotExist:
-            pass
+        request.session.modified = True
+        return JsonResponse(request.session['basket'], safe=False)
 
-        queryset = self.get_queryset()
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
+    elif request.method == "DELETE":
+        body = json.loads(request.body)
+        prod_id = body['id']
+        qty = body.get('quantity', 1)
 
+        for item in request.session['basket']:
+            if item['id'] == prod_id:
+                item['count'] -= qty
+                if item['count'] <= 0:
+                    request.session['basket'].remove(item)
+                break
 
+        request.session.modified = True
+        return JsonResponse(request.session['basket'], safe=False)
 
-# ---------- Заказы ----------
-class OrderViewSet(viewsets.ModelViewSet):
-    serializer_class = OrderSerializer
+    return HttpResponse(status=500)
 
-    def get_queryset(self):
-        user = self.request.user
-        if user.is_authenticated and user.role == 'customer':
-            return Order.objects.filter(user=user)
-        elif user.is_authenticated and user.role == 'admin':
-            return Order.objects.all()
-        return Order.objects.none()
+def sign_in(request):
+    if request.method == "POST":
+        body = json.loads(request.body)
+        user = authenticate(request, username=body['username'], password=body['password'])
+        if user:
+            login(request, user)
+            return HttpResponse(status=200)
+        return HttpResponse(status=500)
+    return HttpResponse(status=405)
 
-    def get_permissions(self):
-        user = self.request.user
-        if not user.is_authenticated:
-            return [ReadOnly()]
-        elif user.role == "admin":
-            return [IsAdmin()]
-        elif user.role == "customer":
-            return [IsCustomer()]
-        return []
-
-    def perform_create(self, serializer):
-        if not self.request.user.is_authenticated or self.request.user.role != 'customer':
-            raise PermissionDenied("Для оформления заказа нужно зарегистрироваться")
-        serializer.save(user=self.request.user)
-
-
-# ---------- Регистрация ----------
-class RegisterView(generics.CreateAPIView):
-    serializer_class = UserSerializer
-    queryset = User.objects.all()
-
-    def perform_create(self, serializer):
-        user = serializer.save()
-        cart_token = self.request.data.get('cart_token')
-        if cart_token:
-            CartItem.objects.filter(cart_token=cart_token).update(user=user, cart_token=None)
-
-
-# ---------- Логаут ----------
-class LogoutView(APIView):
-    serializer_class = EmptySerializer
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        try:
-            refresh_token = request.data.get("refresh")
-            if not refresh_token:
-                return Response({"detail": "Refresh token required"}, status=status.HTTP_400_BAD_REQUEST)
-            token = RefreshToken(refresh_token)
-            token.blacklist()
-            return Response(status=status.HTTP_205_RESET_CONTENT)
-        except Exception:
-            return Response({"detail": "Invalid token"}, status=status.HTTP_400_BAD_REQUEST)
-
-
-# ---------- Распродажи ----------
-class SaleViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = SaleSerializer
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
-    filterset_fields = {
-        'product': ['exact'],
-        'discount_percent': ['gte', 'lte'],
-        'is_active': ['exact'],
-        'start_date': ['gte', 'lte'],
-        'end_date': ['gte', 'lte'],
-    }
-    ordering_fields = ['start_date', 'end_date', 'discount_percent']
-    ordering = ['-start_date']
-    search_fields = ['title', 'description']
-
-    def get_queryset(self):
-        return Sale.objects.filter(is_active=True)
-
-
-# ---------- Баннеры ----------
-class BannerViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = BannerSerializer
-
-    def get_queryset(self):
-        return Banner.objects.filter(is_active=True)
-
-
-# ---------- Прочие вспомогательные viewsets ----------
-class PopularProductViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = ProductSerializer
-
-    def get_queryset(self):
-        return Product.objects.annotate(
-            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
-        ).filter(purchases_count__gt=0).order_by('-purchases_count')
-
-
-class LimitedProductViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = ProductSerializer
-
-    def get_queryset(self):
-        return Product.objects.filter(limited_edition=True).order_by('-created_at')
-
-# ---------- Тэги ----------
-
-class TagViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = TagSerializer
-    pagination_class = None
-
-    def get_queryset(self):
-        return Tag.objects.filter(is_deleted=False)
-
-
-# ---------- Каталог ----------
-class CatalogViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = ProductSerializer
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter, filters.SearchFilter]
-    filterset_fields = {
-        'category': ['exact'],
-        'price': ['gte', 'lte'],
-        'limited_edition': ['exact'],
-        'is_active': ['exact'],
-    }
-    ordering_fields = ['price', 'created_at', 'review_count', 'purchases_count']
-    ordering = ['-created_at']
-    search_fields = ['name', 'description']
-
-    def get_queryset(self):
-        qs = Product.objects.filter(is_deleted=False, is_active=True).annotate(
-            review_count=Count('reviews', distinct=True),
-            purchases_count=Coalesce(Sum('cartitem__quantity'), 0)
+def sign_up(request):
+    if request.method == "POST":
+        body = json.loads(request.body)
+        user = User.objects.create_user(
+            username=body['username'],
+            email=body.get('email', ''),
+            password=body['password']
         )
+        return HttpResponse(status=200)
+    return HttpResponse(status=405)
 
-        params = self.request.query_params
+def sign_out(request):
+    logout(request)
+    return HttpResponse(status=200)
 
-        name = params.get('filter[name]')
-        min_price = params.get('filter[minPrice]')
-        max_price = params.get('filter[maxPrice]')
-        available = params.get('filter[available]')
-        limited = params.get('filter[limited]')
+def product(request, id):
+    product = get_object_or_404(Product, id=id)
+    serializer = ProductSerializer(product)
+    return JsonResponse(serializer.data)
 
-        if name:
-            qs = qs.filter(name__icontains=name)
-        if min_price:
-            qs = qs.filter(price__gte=min_price)
-        if max_price:
-            qs = qs.filter(price__lte=max_price)
-        if available == 'true':
-            qs = qs.filter(is_active=True)
-        if limited == 'true':
-            qs = qs.filter(limited_edition=True)
+def product_reviews(request, id):
+    reviews_qs = Review.objects.filter(product_id=id)
+    serializer = ReviewSerializer(reviews_qs, many=True)
+    return JsonResponse(serializer.data, safe=False)
 
-        return qs
+def tags(request):
+    tags_qs = Tag.objects.all()
+    serializer = TagSerializer(tags_qs, many=True)
+    return JsonResponse(serializer.data, safe=False)
+
+def profile(request):
+    if request.user.is_authenticated:
+        if request.method == 'GET':
+            serializer = UserSerializer(request.user)
+            return JsonResponse(serializer.data)
+        elif request.method == 'POST':
+            body = json.loads(request.body)
+            request.user.username = body.get('fullName', request.user.username)
+            request.user.email = body.get('email', request.user.email)
+            request.user.save()
+            serializer = UserSerializer(request.user)
+            return JsonResponse(serializer.data)
+    return HttpResponse(status=403)
+
+def profile_password(request):
+    return HttpResponse(status=200)
+
+def avatar(request):
+    return HttpResponse(status=200)
+
+def orders(request):
+    if request.method == 'GET':
+        orders_qs = Order.objects.filter(user=request.user)
+        serializer = OrderSerializer(orders_qs, many=True)
+        return JsonResponse(serializer.data, safe=False)
+    elif request.method == 'POST':
+        return JsonResponse({"orderId": 123})
+    return HttpResponse(status=500)
+
+def order(request, id):
+    order_obj = get_object_or_404(Order, id=id)
+    serializer = OrderSerializer(order_obj)
+    return JsonResponse(serializer.data)
+
+def payment(request, id):
+    return HttpResponse(status=200)

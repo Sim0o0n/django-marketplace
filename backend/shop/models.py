@@ -4,11 +4,10 @@ from django.utils import timezone
 import uuid
 from django.utils.text import slugify
 
-# ---------- Базовый класс для soft delete ----------
+# ---------- Soft Delete ----------
 class ActiveManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().filter(is_deleted=False)
-
 
 class SoftDeleteModel(models.Model):
     is_deleted = models.BooleanField(default=False)
@@ -25,8 +24,7 @@ class SoftDeleteModel(models.Model):
         self.deleted_at = timezone.now()
         self.save(update_fields=['is_deleted', 'deleted_at'])
 
-
-# ---------- Пользователь ----------
+# ---------- User ----------
 class User(AbstractUser):
     ROLE_CHOICES = (
         ('admin', 'Администратор'),
@@ -39,24 +37,17 @@ class User(AbstractUser):
     def __str__(self):
         return self.username
 
-
-# ---------- Категории товаров ----------
+# ---------- Category ----------
 class Category(SoftDeleteModel):
     name = models.CharField(max_length=255)
     icon = models.ImageField(upload_to='category_icons/', null=True, blank=True)
-    parent = models.ForeignKey(
-        'self',
-        null=True, blank=True,
-        on_delete=models.SET_NULL,
-        related_name='children'
-    )
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='children')
     is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return self.name
 
-
-# ---------- Товары ----------
+# ---------- Product ----------
 class Product(SoftDeleteModel):
     name = models.CharField(max_length=255)
     description = models.TextField()
@@ -71,8 +62,7 @@ class Product(SoftDeleteModel):
     def __str__(self):
         return self.name
 
-
-# ---------- Отзывы ----------
+# ---------- Review ----------
 class Review(SoftDeleteModel):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='reviews')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reviews')
@@ -80,45 +70,33 @@ class Review(SoftDeleteModel):
     rating = models.PositiveSmallIntegerField(default=5)
     created_at = models.DateTimeField(auto_now_add=True)
 
-
-# ---------- Корзина ----------
+# ---------- CartItem ----------
 class CartItem(SoftDeleteModel):
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='cart_items')
-    cart_token = models.UUIDField(default=uuid.uuid4, null=True, blank=True)  # для анонимных корзин
+    cart_token = models.UUIDField(default=uuid.uuid4, null=True, blank=True)
     product = models.ForeignKey(Product, on_delete=models.CASCADE)
     quantity = models.PositiveIntegerField(default=1)
     added_at = models.DateTimeField(auto_now_add=True)
 
-
-# ---------- Заказы ----------
+# ---------- Order ----------
 class Order(SoftDeleteModel):
-    DELIVERY_CHOICES = (
-        ('standard', 'Доставка'),
-        ('express', 'Экспресс-доставка'),
-    )
-    PAYMENT_CHOICES = (
-        ('card', 'Онлайн картой'),
-        ('random', 'Онлайн со случайного счёта'),
-    )
+    DELIVERY_CHOICES = (('standard', 'Доставка'), ('express', 'Экспресс-доставка'))
+    PAYMENT_CHOICES = (('card', 'Онлайн картой'), ('random', 'Онлайн со случайного счёта'))
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='orders')
     items = models.ManyToManyField(CartItem, related_name='orders')
     total_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-
     delivery_method = models.CharField(max_length=20, choices=DELIVERY_CHOICES, default='standard')
     payment_method = models.CharField(max_length=20, choices=PAYMENT_CHOICES, default='card')
-
     comment = models.TextField(blank=True)
     is_paid = models.BooleanField(default=False)
     payment_error = models.CharField(max_length=255, blank=True)
-
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"Заказ #{self.id} от {self.user.username}"
 
-
-# ---------- Акции ----------
+# ---------- Sale ----------
 class Sale(SoftDeleteModel):
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -131,8 +109,7 @@ class Sale(SoftDeleteModel):
     def __str__(self):
         return self.title
 
-
-# ---------- Баннеры ----------
+# ---------- Banner ----------
 class Banner(SoftDeleteModel):
     title = models.CharField(max_length=255)
     image = models.ImageField(upload_to='banners/')
@@ -142,7 +119,7 @@ class Banner(SoftDeleteModel):
     def __str__(self):
         return self.title
 
-# ---------- Тэги ----------
+# ---------- Tag ----------
 class Tag(SoftDeleteModel):
     name = models.CharField(max_length=255)
     slug = models.SlugField(unique=True, blank=True, null=True)
