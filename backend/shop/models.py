@@ -3,6 +3,8 @@ from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
 import uuid
 from django.utils.text import slugify
+from mako.parsetree import Tag
+
 
 # ---------- Soft Delete ----------
 class ActiveManager(models.Manager):
@@ -59,10 +61,11 @@ class Product(SoftDeleteModel):
     created_at = models.DateTimeField(auto_now_add=True)
     is_active = models.BooleanField(default=True)
 
+    tags = models.ManyToManyField('shop.Tag', related_name='products', blank=True)
+
     def __str__(self):
         return self.name
 
-# ---------- Review ----------
 class Review(SoftDeleteModel):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='reviews')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reviews')
@@ -70,7 +73,6 @@ class Review(SoftDeleteModel):
     rating = models.PositiveSmallIntegerField(default=5)
     created_at = models.DateTimeField(auto_now_add=True)
 
-# ---------- CartItem ----------
 class CartItem(SoftDeleteModel):
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='cart_items')
     cart_token = models.UUIDField(default=uuid.uuid4, null=True, blank=True)
@@ -78,16 +80,39 @@ class CartItem(SoftDeleteModel):
     quantity = models.PositiveIntegerField(default=1)
     added_at = models.DateTimeField(auto_now_add=True)
 
-# ---------- Order ----------
 class Order(SoftDeleteModel):
-    DELIVERY_CHOICES = (('standard', 'Доставка'), ('express', 'Экспресс-доставка'))
-    PAYMENT_CHOICES = (('card', 'Онлайн картой'), ('random', 'Онлайн со случайного счёта'))
+    DELIVERY_CHOICES = (
+        ('standard', 'Обычная доставка'),
+        ('express', 'Экспресс-доставка'),
+    )
+    PAYMENT_CHOICES = (
+        ('online', 'Онлайн картой'),
+        ('someone', 'Онлайн со случайного чужого счета'),
+    )
+
+    STATUS_CHOICES = (
+        ('created', 'Создан'),
+        ('paid', 'Оплачен'),
+        ('shipped', 'Отправлен'),
+        ('delivered', 'Доставлен'),
+        ('cancelled', 'Отменен'),
+    )
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='orders')
     items = models.ManyToManyField(CartItem, related_name='orders')
     total_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='created')
+
+    full_name = models.CharField(max_length=255, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+
     delivery_method = models.CharField(max_length=20, choices=DELIVERY_CHOICES, default='standard')
-    payment_method = models.CharField(max_length=20, choices=PAYMENT_CHOICES, default='card')
+    city = models.CharField(max_length=100, blank=True)
+    address = models.TextField(blank=True)
+
+    payment_method = models.CharField(max_length=20, choices=PAYMENT_CHOICES, default='online')
+
     comment = models.TextField(blank=True)
     is_paid = models.BooleanField(default=False)
     payment_error = models.CharField(max_length=255, blank=True)

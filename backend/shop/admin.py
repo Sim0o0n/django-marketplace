@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import User, Category, Product, Review, CartItem, Order
+from .models import User, Category, Product, Review, CartItem, Order, Sale
 
 
 @admin.register(User)
@@ -42,3 +42,11 @@ class OrderAdmin(admin.ModelAdmin):
     list_display = ('id', 'user', 'total_price', 'delivery_method', 'payment_method', 'is_paid', 'created_at')
     list_filter = ('delivery_method', 'payment_method', 'is_paid', 'created_at')
     search_fields = ('user__username', 'user__email')
+
+
+
+@admin.register(Sale)
+class SaleAdmin(admin.ModelAdmin):
+    list_display = ("id", "title", "product", "discount_percent", "is_active", "start_date", "end_date")
+    list_filter = ("is_active", "start_date", "end_date")
+    search_fields = ("title", "description", "product__name")

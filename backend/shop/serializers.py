@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import User, Category, Product, Review, CartItem, Order, Sale, Banner, Tag
+from django.contrib.auth.password_validation import validate_password
 
 # -------------------- User --------------------
 class UserSerializer(serializers.ModelSerializer):
@@ -25,6 +26,30 @@ class UserSerializer(serializers.ModelSerializer):
         if obj.avatar:
             return {'src': obj.avatar.url, 'alt': obj.username}
         return {'src': '/static/frontend/assets/img/default-avatar.png', 'alt': 'no avatar'}
+
+
+class UserUpdateSerializer(serializers.ModelSerializer):
+    avatar = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ("first_name", "last_name", "email", "phone", "avatar")
+
+    def get_avatar(self, obj):
+        if obj.avatar:
+            return {'src': obj.avatar.url, 'alt': obj.username}
+        return {'src': '/static/frontend/assets/img/default-avatar.png', 'alt': 'no avatar'}
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    old_password = serializers.CharField(required=True)
+    new_password = serializers.CharField(required=True, validators=[validate_password])
+
+
+class AvatarUploadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ("avatar",)
 
 
 # -------------------- Category --------------------
@@ -53,10 +78,11 @@ class ProductSerializer(serializers.ModelSerializer):
     count = serializers.SerializerMethodField()
     freeDelivery = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
+    tags = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
-        fields = ['id', 'title', 'description', 'price', 'count', 'freeDelivery', 'images']
+        fields = ['id', 'title', 'description', 'price', 'count', 'freeDelivery', 'images', 'tags']
 
     def get_count(self, obj):
         return 1
@@ -69,6 +95,8 @@ class ProductSerializer(serializers.ModelSerializer):
             return [{'src': obj.image.url, 'alt': obj.name}]
         return [{'src': '/static/frontend/assets/img/default-product.png', 'alt': 'no image'}]
 
+    def get_tags(self, obj):
+        return [{'id': tag.id, 'name': tag.name} for tag in obj.tags.all()]
 
 
 # -------------------- Review --------------------
@@ -99,20 +127,47 @@ class OrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        fields = ['id', 'products', 'total_price', 'delivery_method', 'payment_method', 'is_paid', 'created_at']
+        fields = [
+            'id', 'products', 'total_price', 'full_name', 'email', 'phone',
+            'delivery_method', 'city', 'address', 'payment_method',
+            'comment', 'is_paid', 'created_at'
+        ]
 
     def get_products(self, obj):
-        return ProductSerializer([item.product for item in obj.items.all()], many=True).data
+        return CartItemSerializer(obj.items.all(), many=True).data
 
 
 # -------------------- Sale --------------------
 class SaleSerializer(serializers.ModelSerializer):
-    product = ProductSerializer()
+    id = serializers.IntegerField(source='product.id')
+    price = serializers.SerializerMethodField()
+    images = serializers.SerializerMethodField()
+    salePrice = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
-        fields = ['id', 'title', 'description', 'discount_percent', 'start_date', 'end_date', 'is_active', 'product']
+        fields = [
+            'id',
+            'price',
+            'salePrice',
+            'title',
+            'images',
+            'discount_percent',
+        ]
 
+    def get_price(self, obj):
+        return float(obj.product.price)
+
+    def get_salePrice(self, obj):
+        original_price = obj.product.price
+        discount = obj.discount_percent
+        return round(float(original_price) * (1 - discount / 100), 2)
+
+    def get_images(self, obj):
+        product = obj.product
+        if product.image:
+            return [{'src': product.image.url, 'alt': product.name}]
+        return [{'src': '', 'alt': 'No image'}]
 
 # -------------------- Banner --------------------
 class BannerSerializer(serializers.ModelSerializer):
